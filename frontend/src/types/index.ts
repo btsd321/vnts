@@ -265,6 +265,8 @@ export interface VntClientConfig {
   auto_sync_subnet: boolean | null
   no_nat: boolean | null
   allow_mapping: boolean | null
+  transport_profile: '' | 'auto' | 'throughput' | 'stability' | 'relay_only'
+  prefer_transport: '' | 'auto' | 'quic' | 'tcp'
 }
 
 export interface ManagedConfigMutation {

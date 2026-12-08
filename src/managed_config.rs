@@ -6,6 +6,7 @@ use std::net::Ipv4Addr;
 use toml_edit::DocumentMut;
 use uuid::Uuid;
 
+use crate::transport_profile::{PreferTransport, TransportProfile};
 use crate::utils::config::ClientAccessConfig;
 
 pub const SUBSCRIPTION_PREFIX: &str = "vnt2://join/2/";
@@ -93,6 +94,10 @@ pub struct ManagedClientConfigForm {
     pub no_nat: Option<bool>,
     #[serde(default)]
     pub allow_mapping: Option<bool>,
+    #[serde(default)]
+    pub transport_profile: String,
+    #[serde(default)]
+    pub prefer_transport: String,
 }
 
 fn default_form_cert_mode() -> String {
@@ -178,6 +183,8 @@ impl ManagedClientConfigForm {
             auto_sync_subnet: boolean("auto_sync_subnet"),
             no_nat: boolean("no_nat"),
             allow_mapping: boolean("allow_mapping"),
+            transport_profile: string("transport_profile"),
+            prefer_transport: string("prefer_transport"),
         })
     }
 
@@ -215,6 +222,8 @@ impl ManagedClientConfigForm {
             "auto_sync_subnet",
             "no_nat",
             "allow_mapping",
+            "transport_profile",
+            "prefer_transport",
         ];
         for key in EDITABLE {
             table.remove(*key);
@@ -242,6 +251,14 @@ impl ManagedClientConfigForm {
         }
         put_string(&mut table, "tun_name", &self.tun_name);
         put_string(&mut table, "outbound_interface", &self.outbound_interface);
+        if !self.transport_profile.trim().is_empty() {
+            let profile = TransportProfile::parse(&self.transport_profile)?;
+            put_string(&mut table, "transport_profile", profile.as_str());
+        }
+        if !self.prefer_transport.trim().is_empty() {
+            let prefer = PreferTransport::parse(&self.prefer_transport)?;
+            put_string(&mut table, "prefer_transport", prefer.as_str());
+        }
         for (key, values) in [
             ("peer_address", &self.peer_address),
             ("turn", &self.turn),
@@ -385,7 +402,9 @@ pub fn validate_remote_advanced_config(source: &str) -> anyhow::Result<()> {
                 "no_punch",
                 "compress",
                 "rtx",
-                "fec"
+                "fec",
+                "transport_profile",
+                "prefer_transport"
             ]
             .contains(&key.as_str()),
             "远程连接组不支持配置 {key}"
@@ -448,6 +467,26 @@ pub fn validate_managed_advanced_config(source: &str) -> anyhow::Result<()> {
         if !matches!(mode, "tun" | "tap" | "no") {
             anyhow::bail!("device_mode 只能是 tun、tap 或 no");
         }
+    }
+    if let Some(value) = table.get("transport_profile") {
+        let value = value
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("transport_profile 必须是字符串"))?;
+        let profile = TransportProfile::parse(value)?;
+        anyhow::ensure!(
+            value == profile.as_str(),
+            "transport_profile 只能是 auto、throughput、stability 或 relay_only"
+        );
+    }
+    if let Some(value) = table.get("prefer_transport") {
+        let value = value
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("prefer_transport 必须是字符串"))?;
+        let prefer = PreferTransport::parse(value)?;
+        anyhow::ensure!(
+            value == prefer.as_str(),
+            "prefer_transport 只能是 auto、quic 或 tcp"
+        );
     }
     if table.contains_key("tunnel_addr") && table.contains_key("tunnel_port") {
         anyhow::bail!("tunnel_addr 和 tunnel_port 不能同时配置");
@@ -1049,6 +1088,59 @@ mod tests {
             canonicalize_stored_client_config("compress = 'yes'", "node", false, None).is_err()
         );
     }
+
+    #[test]
+    fn transport_profile_round_trips_through_form_and_canonicalizer() {
+        let form = ManagedClientConfigForm {
+            transport_profile: "  stability ".into(),
+            prefer_transport: "quic".into(),
+            ..Default::default()
+        };
+        let rendered = form.merge_into_toml("").unwrap();
+        assert!(rendered.contains("transport_profile = \"stability\""));
+        assert!(rendered.contains("prefer_transport = \"quic\""));
+        let parsed = ManagedClientConfigForm::from_toml(&rendered).unwrap();
+        assert_eq!(parsed.transport_profile, "stability");
+        assert_eq!(parsed.prefer_transport, "quic");
+
+        let canonical = canonicalize_client_config(
+            &rendered,
+            &access(),
+            "standard",
+            "managed-name",
+            false,
+        )
+        .unwrap();
+        assert!(canonical.contains("transport_profile = \"stability\""));
+        assert!(canonical.contains("prefer_transport = \"quic\""));
+    }
+
+    #[test]
+    fn transport_profile_rejects_unknown_values() {
+        assert!(
+            ManagedClientConfigForm {
+                transport_profile: "fast".into(),
+                ..Default::default()
+            }
+            .merge_into_toml("")
+            .is_err()
+        );
+        assert!(
+            ManagedClientConfigForm {
+                prefer_transport: "udp".into(),
+                ..Default::default()
+            }
+            .merge_into_toml("")
+            .is_err()
+        );
+        assert!(validate_managed_advanced_config("transport_profile = 'fast'").is_err());
+        assert!(validate_managed_advanced_config("transport_profile = 1").is_err());
+        assert!(validate_managed_advanced_config("transport_profile = ' stability '").is_err());
+        assert!(validate_managed_advanced_config("prefer_transport = 'udp'").is_err());
+        assert!(validate_managed_advanced_config("prefer_transport = ' quic '").is_err());
+        assert!(validate_managed_advanced_config("transport_profile = 'relay_only'").is_ok());
+        assert!(validate_managed_advanced_config("prefer_transport = 'tcp'").is_ok());
+    }
 }
 
 #[cfg(test)]
@@ -1061,6 +1153,8 @@ mod remote_tests {
             "turn=['001,0001']",
             "punch_model=['001,IPv4Tcp,IPv4Udp']",
             "tunnel_port=29873",
+            "transport_profile='relay_only'",
+            "prefer_transport='quic'",
         ] {
             super::validate_remote_advanced_config(source).unwrap();
         }

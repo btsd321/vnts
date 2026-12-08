@@ -12,6 +12,7 @@ mod http;
 mod managed_config;
 mod protocol;
 mod server;
+mod transport_profile;
 mod utils;
 
 #[derive(Parser, Debug)]

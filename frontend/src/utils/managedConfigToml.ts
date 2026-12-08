@@ -7,7 +7,10 @@ const arrayFields = ['peer_address', 'turn', 'punch_model', 'input', 'output', '
 const booleanFields = ['no_punch', 'no_broadcast', 'allow_ikev2', 'allow_wireguard', 'rtx', 'compress', 'fec', 'auto_sync_subnet', 'no_nat', 'allow_mapping'] as const
 const stringFields = ['password', 'device_mode', 'tun_name', 'outbound_interface'] as const
 const numberFields = ['mtu', 'ctrl_port', 'tunnel_port'] as const
-const knownAdvancedFields = new Set<string>([...arrayFields, ...booleanFields, ...stringFields, ...numberFields])
+const enumFields = ['transport_profile', 'prefer_transport'] as const
+const transportProfiles = ['auto', 'throughput', 'stability', 'relay_only'] as const
+const preferTransports = ['auto', 'quic', 'tcp'] as const
+const knownAdvancedFields = new Set<string>([...arrayFields, ...booleanFields, ...stringFields, ...numberFields, ...enumFields])
 const MIN_MTU = 576
 const MAX_MTU = 1500
 
@@ -19,7 +22,7 @@ export function emptyVntClientConfig(): VntClientConfig {
     tunnel_addr: [], tunnel_port: null, ctrl_port: null,
     no_punch: null, no_broadcast: null, allow_ikev2: null, allow_wireguard: null,
     compress: null, rtx: null, fec: null, auto_sync_subnet: null, no_nat: null,
-    allow_mapping: null,
+    allow_mapping: null, transport_profile: '', prefer_transport: '',
   }
 }
 
@@ -34,6 +37,8 @@ export const ADVANCED_CONFIG_TEMPLATE = `# 以下字段按需取消注释；未�
 # rtx = false
 # compress = false
 # fec = false
+# transport_profile = "auto" # auto / throughput / stability / relay_only
+# prefer_transport = "auto" # auto / quic / tcp
 # mtu = 1400 # 范围：576-1500
 # input = ["192.168.10.0/24,10.26.0.2"]
 # output = ["192.168.20.0/24"]
@@ -76,6 +81,15 @@ function expectString(table: TomlTable, key: string): string {
   return value
 }
 
+function expectEnum<T extends string>(table: TomlTable, key: string, allowed: readonly T[]): T | '' {
+  const value = table[key]
+  if (value === undefined) return ''
+  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+    throw new Error(`${key} 只能是 ${allowed.join('、')}`)
+  }
+  return value as T
+}
+
 function expectPort(table: TomlTable, key: string): number | null {
   const value = table[key]
   if (value === undefined) return null
@@ -116,6 +130,8 @@ export function parseAdvancedToml(source: string, base = emptyVntClientConfig())
   for (const key of arrayFields) form[key] = expectStringArray(table, key)
   for (const key of booleanFields) form[key] = expectBoolean(table, key)
   for (const key of stringFields) form[key] = expectString(table, key) as never
+  form.transport_profile = expectEnum(table, 'transport_profile', transportProfiles)
+  form.prefer_transport = expectEnum(table, 'prefer_transport', preferTransports)
   form.mtu = expectMtu(table)
   for (const key of ['ctrl_port', 'tunnel_port'] as const) form[key] = expectPort(table, key)
   if (form.device_mode && !['tun', 'tap', 'no'].includes(form.device_mode)) {
@@ -137,13 +153,15 @@ export const REMOTE_ADVANCED_CONFIG_TEMPLATE = `# 仅配置中继、打洞及通
 # punch_model = ["001,IPv4Tcp,IPv4Udp"]
 # no_punch = false
 # compress = false
+# transport_profile = "auto" # auto / throughput / stability / relay_only
+# prefer_transport = "auto" # auto / quic / tcp
 # udp_stun = ["stun.example.com:3478"]
 # tcp_stun = ["stun.example.com:3478"]
 # tunnel_port = 29873
 # outbound_interface = ""
 # password = ""
 `
-const remoteFields = new Set(['password', 'peer_address', 'turn', 'punch_model', 'outbound_interface', 'udp_stun', 'tcp_stun', 'tunnel_addr', 'tunnel_port', 'no_punch', 'compress', 'rtx', 'fec'])
+const remoteFields = new Set(['password', 'peer_address', 'turn', 'punch_model', 'outbound_interface', 'udp_stun', 'tcp_stun', 'tunnel_addr', 'tunnel_port', 'no_punch', 'compress', 'rtx', 'fec', 'transport_profile', 'prefer_transport'])
 export function validateAdvancedToml(source: string, remote = false): void {
   if (remote) {
     const table = parse(source)
