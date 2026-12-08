@@ -1668,6 +1668,7 @@ impl ControlService {
         )
         .await
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn add_network_group(
         &self,
         network_code: String,
@@ -1746,6 +1747,7 @@ impl ControlService {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_network_group(
         &self,
         network_code: &str,
