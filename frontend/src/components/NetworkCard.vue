@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Clock, Globe, Pencil, Server, Trash2 } from '@lucide/vue'
+import { ArrowRight, Clock, Globe, Pencil, Radio, Server, Trash2 } from '@lucide/vue'
 import { computed } from 'vue'
 import SourceBadge from './SourceBadge.vue'
 import type { NetworkInfo } from '@/types'
@@ -56,6 +56,16 @@ const onlineRatio = computed(() =>
         <Clock :size="13" class="shrink-0 text-slate-400 dark:text-slate-500" />
         租期
         <span class="font-medium text-slate-700 dark:text-slate-300">{{ formatDuration(network.lease_duration ?? 0) }}</span>
+      </div>
+      <div v-if="network.group_type !== 'RemoteDesktop'" class="flex items-center gap-1.5">
+        <Radio :size="13" class="shrink-0 text-slate-400 dark:text-slate-500" />
+        服务端中继
+        <span
+          class="font-medium"
+          :class="network.relay_enabled !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'"
+        >
+          {{ network.relay_enabled !== false ? '已开启' : '已禁用' }}
+        </span>
       </div>
       <div class="flex items-center gap-1.5">
         <Globe :size="13" class="shrink-0 text-slate-400 dark:text-slate-500" />

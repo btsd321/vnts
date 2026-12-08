@@ -51,6 +51,7 @@ const form = reactive({
   lease_duration: null as number | null,
   network_type: 'Public' as NetworkType,
   group_type: 'Network' as GroupType,
+  relay_enabled: true,
 })
 
 const inputClass =
@@ -67,6 +68,7 @@ function openCreateModal() {
   form.lease_duration = null
   form.network_type = 'Public'
   form.group_type = 'Network'
+  form.relay_enabled = true
   showFormModal.value = true
 }
 
@@ -78,6 +80,7 @@ function openEditModal(net: NetworkInfo) {
   form.lease_duration = net.lease_duration
   form.network_type = net.network_type ?? 'Public'
   form.group_type = net.group_type ?? 'Network'
+  form.relay_enabled = net.relay_enabled ?? true
   showFormModal.value = true
 }
 
@@ -94,6 +97,7 @@ async function submitForm() {
         ...(form.group_type === 'RemoteDesktop' ? {} : { gateway: form.gateway, netmask: form.netmask, lease_duration: form.lease_duration as number }),
         network_type: form.network_type,
         group_type: form.group_type,
+        ...(form.group_type === 'RemoteDesktop' ? {} : { relay_enabled: form.relay_enabled }),
       })
     } else {
       const payload: CreateNetworkPayload = {
@@ -101,6 +105,7 @@ async function submitForm() {
         ...(form.group_type === 'RemoteDesktop' ? {} : { gateway: form.gateway, netmask: form.netmask }),
         network_type: form.network_type,
         group_type: form.group_type,
+        ...(form.group_type === 'RemoteDesktop' ? {} : { relay_enabled: form.relay_enabled }),
       }
       if (form.group_type !== 'RemoteDesktop' && form.lease_duration) payload.lease_duration = form.lease_duration
       await networkApi.create(payload)
@@ -261,6 +266,22 @@ async function executeDelete() {
             placeholder="如: 86400 (24小时)"
           />
           <p v-if="!isEditMode" class="mt-1 text-xs text-slate-400 dark:text-slate-500">新增时不填则使用默认值</p>
+        </div>
+        <div v-if="form.group_type !== 'RemoteDesktop'">
+          <label class="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">服务端中继</label>
+          <label class="flex items-start gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-700 dark:border-slate-700 dark:text-slate-300">
+            <input
+              v-model="form.relay_enabled"
+              type="checkbox"
+              class="mt-0.5 h-4 w-4 accent-blue-600"
+            />
+            <span>
+              允许该网络通过服务端中继转发数据
+              <span class="mt-0.5 block text-xs text-slate-400 dark:text-slate-500">
+                关闭后，传输策略（transport_profile）为 relay_only 的客户端将无法建立数据通道，需改用 stability 或 auto。
+              </span>
+            </span>
+          </label>
         </div>
         <div class="flex justify-end gap-3 pt-2">
           <button

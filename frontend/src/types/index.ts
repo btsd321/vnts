@@ -28,6 +28,7 @@ export interface NetworkInfo {
   source: NetworkSource
   group_type: GroupType
   network_type: NetworkType
+  relay_enabled?: boolean
   all_count: number
   online_count: number
 }
@@ -80,6 +81,7 @@ export interface CreateNetworkPayload {
   lease_duration?: number
   group_type?: GroupType
   network_type?: NetworkType
+  relay_enabled?: boolean
 }
 
 export interface UpdateNetworkPayload {
@@ -88,6 +90,7 @@ export interface UpdateNetworkPayload {
   lease_duration?: number
   group_type?: GroupType
   network_type?: NetworkType
+  relay_enabled?: boolean
 }
 
 export interface CreateDevicePayload {
