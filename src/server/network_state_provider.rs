@@ -342,6 +342,7 @@ impl DeviceEntry {
 
 pub struct NetworkState {
     group_type: std::sync::atomic::AtomicU8,
+    relay_enabled: std::sync::atomic::AtomicBool,
     time: Mutex<Instant>,
     network_code: String,
     gateway: Option<Ipv4Addr>,
@@ -371,6 +372,15 @@ impl NetworkState {
     pub fn set_group_type(&self, kind: super::control_server::db::GroupType) {
         self.group_type
             .store(kind as u8, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn relay_enabled(&self) -> bool {
+        self.relay_enabled.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn set_relay_enabled(&self, enabled: bool) {
+        self.relay_enabled
+            .store(enabled, std::sync::atomic::Ordering::Release);
     }
 
     pub fn gateway(&self) -> Ipv4Addr {
@@ -1822,6 +1832,7 @@ impl NetworkState {
             Some(gateway),
             Some(lease_duration),
             db::GroupType::Network,
+            true,
         )
         .await
     }
@@ -1895,11 +1906,13 @@ impl NetworkState {
         gateway: Option<Ipv4Addr>,
         lease_duration: Option<Duration>,
         group_type: db::GroupType,
+        relay_enabled: bool,
     ) -> NetworkState {
         let initial_inner_state =
             Self::build_initial_inner_state(&network_code, net, gateway).await;
         Self {
             group_type: std::sync::atomic::AtomicU8::new(group_type as u8),
+            relay_enabled: std::sync::atomic::AtomicBool::new(relay_enabled),
             time: Mutex::new(Instant::now()),
             network_code,
             gateway,
@@ -2052,6 +2065,7 @@ mod tests {
     fn outer_state() -> NetworkState {
         NetworkState {
             group_type: Default::default(),
+            relay_enabled: Default::default(),
             time: Mutex::new(Instant::now()),
             network_code: "test-net".to_string(),
             gateway: Some(Ipv4Addr::new(10, 26, 0, 1)),
@@ -2120,6 +2134,16 @@ mod tests {
             Bytes::from_static(b"new instance")
         );
         assert_eq!(snapshot[0].0, ip);
+    }
+
+    #[test]
+    fn relay_enabled_flag_round_trips() {
+        let state = outer_state();
+        assert!(!state.relay_enabled());
+        state.set_relay_enabled(true);
+        assert!(state.relay_enabled());
+        state.set_relay_enabled(false);
+        assert!(!state.relay_enabled());
     }
 
     #[test]

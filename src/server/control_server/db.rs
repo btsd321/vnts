@@ -169,6 +169,8 @@ pub struct NetworkRecord {
     pub source: NetworkSource,
     pub network_type: NetworkType,
     pub group_type: GroupType,
+    /// 是否允许该网络的客户端通过服务端中继转发数据。
+    pub relay_enabled: bool,
     pub created_at: i64,
 }
 
@@ -355,6 +357,7 @@ pub async fn init_db_pool() -> anyhow::Result<()> {
             source INTEGER NOT NULL DEFAULT 0,
             network_type INTEGER NOT NULL DEFAULT 0,
             group_type INTEGER NOT NULL DEFAULT 0,
+            relay_enabled INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL
         )",
     )
@@ -370,6 +373,7 @@ pub async fn init_db_pool() -> anyhow::Result<()> {
     let _ = sqlx::query("ALTER TABLE networks ADD COLUMN network_type INTEGER NOT NULL DEFAULT 0")
         .execute(&pool)
         .await;
+    migrate_network_relay_schema(&pool).await?;
 
     sqlx::query(DEVICE_TABLE_SQL)
         .execute(&pool)
@@ -512,14 +516,34 @@ async fn migrate_network_group_schema(pool: &SqlitePool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 网络中继开关列。RemoteDesktop 组固定不中继，迁移时把历史行回填为 0，
+/// 避免持久化数据与运行期不变量不一致。
+async fn migrate_network_relay_schema(pool: &SqlitePool) -> anyhow::Result<()> {
+    let columns = sqlx::query("PRAGMA table_info(networks)")
+        .fetch_all(pool)
+        .await?;
+    if !columns
+        .iter()
+        .any(|row| row.get::<String, _>("name") == "relay_enabled")
+    {
+        sqlx::query("ALTER TABLE networks ADD COLUMN relay_enabled INTEGER NOT NULL DEFAULT 1")
+            .execute(pool)
+            .await?;
+        sqlx::query("UPDATE networks SET relay_enabled = 0 WHERE group_type = 1")
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn save_network(record: &NetworkRecord) -> anyhow::Result<()> {
     let Some(pool) = DB_POOL.get() else {
         return Ok(());
     };
 
     sqlx::query(
-        r#"INSERT OR REPLACE INTO networks (network_code, gateway, netmask, lease_duration, source, network_type, group_type, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
+        r#"INSERT OR REPLACE INTO networks (network_code, gateway, netmask, lease_duration, source, network_type, group_type, relay_enabled, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
     )
     .bind(&record.network_code)
     .bind(&record.gateway)
@@ -528,6 +552,7 @@ pub async fn save_network(record: &NetworkRecord) -> anyhow::Result<()> {
     .bind(record.source as i32)
     .bind(record.network_type as i32)
     .bind(record.group_type as i32)
+    .bind(record.relay_enabled)
     .bind(record.created_at)
     .execute(pool)
     .await
@@ -542,8 +567,8 @@ pub async fn save_network_if_not_exists(record: &NetworkRecord) -> anyhow::Resul
     };
 
     let result = sqlx::query(
-        r#"INSERT OR IGNORE INTO networks (network_code, gateway, netmask, lease_duration, source, network_type, group_type, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
+        r#"INSERT OR IGNORE INTO networks (network_code, gateway, netmask, lease_duration, source, network_type, group_type, relay_enabled, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
     )
     .bind(&record.network_code)
     .bind(&record.gateway)
@@ -552,6 +577,7 @@ pub async fn save_network_if_not_exists(record: &NetworkRecord) -> anyhow::Resul
     .bind(record.source as i32)
     .bind(record.network_type as i32)
     .bind(record.group_type as i32)
+    .bind(record.relay_enabled)
     .bind(record.created_at)
     .execute(pool)
     .await
@@ -567,19 +593,21 @@ pub async fn update_network(
     lease_duration: i64,
     network_type: NetworkType,
     group_type: GroupType,
+    relay_enabled: bool,
 ) -> anyhow::Result<bool> {
     let Some(pool) = DB_POOL.get() else {
         return Ok(false);
     };
 
     let result = sqlx::query(
-        r#"UPDATE networks SET gateway = ?, netmask = ?, lease_duration = ?, network_type = ?, group_type = ? WHERE network_code = ?"#,
+        r#"UPDATE networks SET gateway = ?, netmask = ?, lease_duration = ?, network_type = ?, group_type = ?, relay_enabled = ? WHERE network_code = ?"#,
     )
     .bind(gateway)
     .bind(netmask as i32)
     .bind(lease_duration)
     .bind(network_type as i32)
     .bind(group_type as i32)
+    .bind(relay_enabled)
     .bind(network_code)
     .execute(pool)
     .await
@@ -609,7 +637,7 @@ pub async fn get_network(network_code: &str) -> anyhow::Result<Option<NetworkRec
     };
 
     let row_option = sqlx::query(
-        r#"SELECT network_code, gateway, netmask, lease_duration, source, network_type, group_type, created_at FROM networks WHERE network_code = ?"#,
+        r#"SELECT network_code, gateway, netmask, lease_duration, source, network_type, group_type, relay_enabled, created_at FROM networks WHERE network_code = ?"#,
     )
     .bind(network_code)
     .fetch_optional(pool)
@@ -629,6 +657,7 @@ pub async fn get_network(network_code: &str) -> anyhow::Result<Option<NetworkRec
                 source: NetworkSource::from_i32(source),
                 network_type: NetworkType::from_i32(network_type),
                 group_type: GroupType::from_i32(row.get("group_type")),
+                relay_enabled: row.get("relay_enabled"),
                 created_at: row.get("created_at"),
             }))
         }
@@ -642,13 +671,14 @@ pub async fn load_all_networks() -> anyhow::Result<Vec<NetworkRecord>> {
     };
 
     let records: Vec<NetworkRecord> = sqlx::query(
-        r#"SELECT network_code, gateway, netmask, lease_duration, source, network_type, group_type, created_at FROM networks ORDER BY created_at"#,
+        r#"SELECT network_code, gateway, netmask, lease_duration, source, network_type, group_type, relay_enabled, created_at FROM networks ORDER BY created_at"#,
     )
     .fetch(pool)
     .try_filter_map(|row| async move {
         let netmask: i32 = row.try_get("netmask")?;
         let source: i32 = row.try_get("source")?;
         let network_type: i32 = row.try_get("network_type")?;
+        let group_type: i32 = row.try_get("group_type")?;
         Ok(Some(NetworkRecord {
             network_code: row.try_get("network_code")?,
             gateway: row.try_get("gateway")?,
@@ -656,7 +686,8 @@ pub async fn load_all_networks() -> anyhow::Result<Vec<NetworkRecord>> {
             lease_duration: row.try_get("lease_duration")?,
             source: NetworkSource::from_i32(source),
             network_type: NetworkType::from_i32(network_type),
-                group_type: GroupType::from_i32(row.get("group_type")),
+            group_type: GroupType::from_i32(group_type),
+            relay_enabled: row.try_get("relay_enabled")?,
             created_at: row.try_get("created_at")?,
         }))
     })
@@ -1820,6 +1851,43 @@ mod tests {
         assert!(row.get::<Option<String>, _>("credential_key").is_none());
         assert!(row.get::<Option<String>, _>("subscription").is_none());
     }
+
+    #[tokio::test]
+    async fn relay_schema_migration_backfills_remote_desktop_groups() {
+        let pool: SqlitePool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE networks (
+                network_code TEXT PRIMARY KEY,
+                group_type INTEGER NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO networks (network_code, group_type) VALUES ('plain', 0), ('desktop', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        super::migrate_network_relay_schema(&pool).await.unwrap();
+        super::migrate_network_relay_schema(&pool).await.unwrap();
+
+        let rows = sqlx::query(
+            "SELECT network_code, relay_enabled FROM networks ORDER BY network_code",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows[0].get::<i64, _>("relay_enabled"), 0);
+        assert_eq!(rows[1].get::<i64, _>("relay_enabled"), 1);
+    }
+
     #[tokio::test]
     async fn legacy_networks_gain_a_separate_group_type_without_changing_admission() {
         let pool = SqlitePoolOptions::new()

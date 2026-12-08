@@ -63,6 +63,7 @@ pub struct NetworkConfig {
     pub source: NetworkSource,
     pub network_type: NetworkType,
     pub group_type: GroupType,
+    pub relay_enabled: bool,
 }
 
 impl NetworkConfig {
@@ -74,6 +75,7 @@ impl NetworkConfig {
             source,
             network_type,
             group_type: GroupType::RemoteDesktop,
+            relay_enabled: false,
         }
     }
 }
@@ -511,6 +513,7 @@ impl ControlService {
                     source: NetworkSource::Config,
                     network_type: NetworkType::Public,
                     group_type: GroupType::Network,
+                    relay_enabled: true,
                 },
             );
         }
@@ -535,6 +538,7 @@ impl ControlService {
                 source: NetworkSource::Config,
                 network_type: config.network_type,
                 group_type: config.group_type,
+                relay_enabled: config.relay_enabled,
                 created_at: now,
             };
             match db::save_network_if_not_exists(&record).await {
@@ -600,6 +604,7 @@ impl ControlService {
                                 source: record.source,
                                 network_type: record.network_type,
                                 group_type: record.group_type,
+                                relay_enabled: record.relay_enabled,
                             },
                         );
                     }
@@ -704,6 +709,7 @@ impl ControlService {
                 source: NetworkSource::DeviceRegister,
                 network_type: config.network_type,
                 group_type: config.group_type,
+                relay_enabled: config.relay_enabled,
                 created_at: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
@@ -886,6 +892,7 @@ impl ControlService {
                 source: NetworkSource::DeviceRegister,
                 network_type: NetworkType::Public,
                 group_type: config.group_type,
+                relay_enabled: config.relay_enabled,
                 created_at: now,
             };
             tokio::spawn(async move {
@@ -1439,6 +1446,7 @@ impl ControlService {
             source: NetworkSource::DeviceRegister,
             network_type: NetworkType::Public,
             group_type: GroupType::Network,
+            relay_enabled: true,
         })
     }
 
@@ -1473,11 +1481,13 @@ impl ControlService {
                 config.gateway,
                 config.lease_duration,
                 config.group_type,
+                config.relay_enabled,
             )
             .await,
         );
 
         new_state.set_group_type(config.group_type);
+        new_state.set_relay_enabled(config.relay_enabled);
         self.network_state_provider
             .insert(network_code, new_state.clone());
         new_state
@@ -1654,6 +1664,7 @@ impl ControlService {
             lease_duration,
             network_type,
             GroupType::Network,
+            true,
         )
         .await
     }
@@ -1665,6 +1676,7 @@ impl ControlService {
         lease_duration: Option<Duration>,
         network_type: NetworkType,
         group_type: GroupType,
+        relay_enabled: bool,
     ) -> anyhow::Result<()> {
         let mutation_lock = self
             .device_mutation_locks
@@ -1690,6 +1702,7 @@ impl ControlService {
                 source: config.source,
                 network_type,
                 group_type,
+                relay_enabled: false,
                 created_at: unix_now(),
             })
             .await?;
@@ -1711,6 +1724,7 @@ impl ControlService {
             source: NetworkSource::Manual,
             network_type,
             group_type,
+            relay_enabled,
             created_at: now,
         };
 
@@ -1725,6 +1739,7 @@ impl ControlService {
                 source: NetworkSource::Manual,
                 network_type,
                 group_type,
+                relay_enabled,
             },
         );
 
@@ -1739,6 +1754,7 @@ impl ControlService {
         lease_duration: Duration,
         network_type: NetworkType,
         group_type: GroupType,
+        relay_enabled: Option<bool>,
     ) -> anyhow::Result<()> {
         if group_type == GroupType::RemoteDesktop {
             let lock = self
@@ -1761,7 +1777,7 @@ impl ControlService {
             {
                 bail!("组内存在设备，不能修改组用途");
             }
-            db::update_network(network_code, "", 0, 0, network_type, group_type).await?;
+            db::update_network(network_code, "", 0, 0, network_type, group_type, false).await?;
             self.db_nets.write().insert(
                 network_code.to_string(),
                 NetworkConfig::remote(original.source, network_type),
@@ -1789,6 +1805,7 @@ impl ControlService {
             || original_config.net != Some(net)
             || original_config.gateway != Some(gateway)
             || original_config.lease_duration != Some(lease_duration);
+        let relay_enabled = relay_enabled.unwrap_or(original_config.relay_enabled);
         if topology_changed && db::network_has_devices(network_code).await? {
             bail!("网络下存在设备，只能修改网络类型");
         }
@@ -1807,6 +1824,7 @@ impl ControlService {
             lease_duration.as_secs() as i64,
             network_type,
             group_type,
+            relay_enabled,
         )
         .await?;
 
@@ -1819,11 +1837,14 @@ impl ControlService {
                 source: original_config.source,
                 network_type,
                 group_type,
+                relay_enabled,
             },
         );
 
         if topology_changed {
             self.network_state_provider.remove(network_code);
+        } else if let Some(state) = self.network_state_provider.get(network_code) {
+            state.set_relay_enabled(relay_enabled);
         }
 
         Ok(())
@@ -2942,6 +2963,7 @@ impl ControlService {
                     source: config.source,
                     network_type: config.network_type,
                     group_type: config.group_type,
+                    relay_enabled: config.relay_enabled,
                     all_count,
                     online_count,
                 }
@@ -3237,6 +3259,7 @@ pub struct NetworkInfoVO {
     pub source: NetworkSource,
     pub network_type: NetworkType,
     pub group_type: GroupType,
+    pub relay_enabled: bool,
     pub all_count: u32,
     pub online_count: u32,
 }
@@ -3852,6 +3875,7 @@ mod tests {
             source: NetworkSource::Config,
             network_type: NetworkType::Public,
             group_type: GroupType::Network,
+            relay_enabled: true,
         };
         let configured = NetworkConfig {
             net: Some("10.2.0.0/24".parse().unwrap()),
@@ -3860,6 +3884,7 @@ mod tests {
             source: NetworkSource::Config,
             network_type: NetworkType::Public,
             group_type: GroupType::Network,
+            relay_enabled: true,
         };
         let merged = ControlService::merge_network_configs(
             HashMap::from([("net1".to_string(), persisted)]),
@@ -5193,7 +5218,8 @@ mod tests {
                     24,
                     Duration::from_secs(3600),
                     NetworkType::Public,
-                    GroupType::Network
+                    GroupType::Network,
+                    None,
                 )
                 .await
                 .is_err()
@@ -5216,6 +5242,7 @@ mod tests {
                 Duration::from_secs(3600),
                 NetworkType::Private,
                 GroupType::RemoteDesktop,
+                None,
             )
             .await
             .unwrap();
@@ -5452,6 +5479,7 @@ mod tests {
                 None,
                 NetworkType::Public,
                 GroupType::RemoteDesktop,
+                false,
             )
             .await
             .unwrap();
@@ -5463,6 +5491,7 @@ mod tests {
                 Duration::ZERO,
                 NetworkType::Private,
                 GroupType::RemoteDesktop,
+                None,
             )
             .await
             .unwrap();
@@ -5512,6 +5541,102 @@ mod tests {
                 .register(remote_registration("pending-remote", "pending", "0001"), tx)
                 .await
                 .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn network_relay_policy_defaults_and_preserves_on_update() {
+        let service = ControlService::new(
+            "10.26.0.0/24".parse().unwrap(),
+            HashMap::new(),
+            HashSet::new(),
+            Duration::ZERO,
+        )
+        .await
+        .unwrap();
+        service
+            .add_network_group(
+                "relay-net".into(),
+                "10.60.0.1".parse().unwrap(),
+                24,
+                None,
+                NetworkType::Public,
+                GroupType::Network,
+                true,
+            )
+            .await
+            .unwrap();
+        let relay_enabled = service
+            .get_network_info()
+            .await
+            .into_iter()
+            .find(|network| network.network_code == "relay-net")
+            .unwrap()
+            .relay_enabled;
+        assert!(relay_enabled);
+
+        service
+            .update_network_group(
+                "relay-net",
+                "10.60.0.1".parse().unwrap(),
+                24,
+                Duration::from_secs(3600),
+                NetworkType::Public,
+                GroupType::Network,
+                None,
+            )
+            .await
+            .unwrap();
+        let relay_enabled = service
+            .get_network_info()
+            .await
+            .into_iter()
+            .find(|network| network.network_code == "relay-net")
+            .unwrap()
+            .relay_enabled;
+        assert!(relay_enabled);
+
+        service
+            .update_network_group(
+                "relay-net",
+                "10.60.0.1".parse().unwrap(),
+                24,
+                Duration::from_secs(3600),
+                NetworkType::Public,
+                GroupType::Network,
+                Some(false),
+            )
+            .await
+            .unwrap();
+        let relay_enabled = service
+            .get_network_info()
+            .await
+            .into_iter()
+            .find(|network| network.network_code == "relay-net")
+            .unwrap()
+            .relay_enabled;
+        assert!(!relay_enabled);
+
+        service
+            .add_network_group(
+                "remote-relay".into(),
+                Ipv4Addr::UNSPECIFIED,
+                0,
+                None,
+                NetworkType::Public,
+                GroupType::RemoteDesktop,
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(
+            !service
+                .get_network_info()
+                .await
+                .into_iter()
+                .find(|network| network.network_code == "remote-relay")
+                .unwrap()
+                .relay_enabled
         );
     }
 }

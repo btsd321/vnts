@@ -2183,6 +2183,8 @@ struct CreateNetworkRequest {
     lease_duration: Option<u64>,
     network_type: Option<NetworkType>,
     group_type: Option<GroupType>,
+    #[serde(default)]
+    relay_enabled: Option<bool>,
 }
 
 async fn create_network(
@@ -2220,6 +2222,7 @@ async fn create_network(
             lease_duration,
             body.network_type.unwrap_or(NetworkType::Public),
             body.group_type.unwrap_or_default(),
+            body.relay_enabled.unwrap_or(true),
         )
         .await
     {
@@ -2238,6 +2241,8 @@ struct UpdateNetworkRequest {
     lease_duration: u64,
     network_type: Option<NetworkType>,
     group_type: Option<GroupType>,
+    #[serde(default)]
+    relay_enabled: Option<bool>,
 }
 
 async fn update_network(
@@ -2287,6 +2292,7 @@ async fn update_network(
                     .get_group_type(&network_code)
                     .unwrap_or_default()
             }),
+            body.relay_enabled,
         )
         .await
     {

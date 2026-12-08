@@ -150,6 +150,8 @@ impl ControlHandler {
             server_instance_id: self.control_service.server_instance_id(),
             multi_link_supported: true,
             application_channel_supported: true,
+            relay_supported: Some(session.network_state.relay_enabled()),
+            relay_limit_kbps: None,
         };
         let vec = ResponseMessage::Reg(reg_msg_response).encode();
         progress.stage("enqueue_registration_response");
@@ -690,6 +692,11 @@ impl ControlHandler {
             | MsgType::PunchStart1
             | MsgType::PunchStart2
             | MsgType::Quic => {
+                if matches!(msg_type, MsgType::Turn | MsgType::Quic)
+                    && !session.network_state.relay_enabled()
+                {
+                    return Ok(());
+                }
                 if !packet.decr_ttl() {
                     return Ok(());
                 }

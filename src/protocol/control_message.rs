@@ -166,6 +166,8 @@ pub struct RegResponseMsg {
     pub server_instance_id: Vec<u8>,
     pub multi_link_supported: bool,
     pub application_channel_supported: bool,
+    pub relay_supported: Option<bool>,
+    pub relay_limit_kbps: Option<u32>,
 }
 impl RegResponseMsg {
     pub fn to(self) -> proto::RegResponseMsg {
@@ -186,6 +188,8 @@ impl RegResponseMsg {
             server_instance_id: self.server_instance_id,
             multi_link_supported: self.multi_link_supported,
             application_channel_supported: self.application_channel_supported,
+            relay_supported: self.relay_supported,
+            relay_limit_kbps: self.relay_limit_kbps,
         }
     }
 }
